@@ -103,6 +103,7 @@ public class MainActivity extends Activity {
   ScrollView scroll=new ScrollView(this);LinearLayout panel=column();panel.setPadding(dp(16),dp(8),dp(16),dp(12));scroll.addView(panel);
   Switch boot=new Switch(this);boot.setText("Restart monitoring after reboot");boot.setChecked(prefs().getBoolean("autoBoot",true));panel.addView(boot);boot.setOnCheckedChangeListener((v,checked)->prefs().edit().putBoolean("autoBoot",checked).apply());
   panel.addView(label("Restarts after first unlock only if monitoring was enabled. Android or Samsung battery restrictions can prevent restart.",13));
+  button(panel,"Detection mode and switching speeds",this::detectionSettings);
   button(panel,"Hide / show monitoring notification",()->openSettings(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID,MonitorService.CHANNEL)));
   button(panel,"App notification permissions",()->openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
   panel.addView(label("Android requires a foreground service notification internally; disabling its channel in Settings does not stop monitoring. The Active apps indicator may remain.",13));
@@ -114,11 +115,38 @@ public class MainActivity extends Activity {
   button(panel,"Refresh diagnostics",()->diagnostic.setText(details()));
   new AlertDialog.Builder(this).setTitle("PrivacySwitch settings").setView(scroll).setPositiveButton("Done",null).show();
  }
- private String details(){return "Usage Access: "+(Device.usage(this)?"Granted":"Missing")+"\nChange system settings: "+(Settings.System.canWrite(this)?"Granted":"Missing")+"\nSamsung level: "+Device.read(this)+" (0 normal, 1 maximum, -1 unavailable)\n"+MonitorService.status+"\nLast observed external app: "+MonitorService.lastExternal+(testResult.isEmpty()?"":"\n"+testResult);}
+ private void detectionSettings(){
+ ScrollView scroll=new ScrollView(this);LinearLayout p=column();p.setPadding(dp(16),dp(8),dp(16),dp(8));scroll.addView(p);
+ p.addView(label("Detection method",18));
+ RadioGroup methods=new RadioGroup(this);methods.setOrientation(RadioGroup.VERTICAL);p.addView(methods);
+ String[] names={"Usage Access only — no accessibility (current method)","Hybrid — events + Usage Access fallback","Accessibility only — NoPeek-style"};
+ for(int i=0;i<names.length;i++){RadioButton b=new RadioButton(this);b.setId(700+i);b.setText(names[i]);methods.addView(b);}
+ methods.check(700+Detection.mode(this));
+ methods.setOnCheckedChangeListener((g,id)->{
+  int mode=id-700;if(mode<0||mode>2)return;
+  if(mode==Detection.EVENTS)new AlertDialog.Builder(this).setTitle("Accessibility-only limitations").setMessage("BankID and other protected apps may not report window events. Switching can be missed, leaving the previous privacy level active. Hybrid or Usage Access is recommended for banking.").setPositiveButton("Use anyway",(d,w)->prefs().edit().putInt("detectionMode",mode).apply()).setNegativeButton("Cancel",(d,w)->methods.check(700+Detection.mode(this))).show();
+  else prefs().edit().putInt("detectionMode",mode).apply();
+ });
+ p.addView(label("Accessibility is optional. Only window package/class metadata is used. No screen content, text, taps or gestures are read or performed.",13));
+ button(p,"Enable / disable Accessibility service",()->openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+ button(p,"Allow Usage Access",()->openSettings(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
+ p.addView(label("Usage-only polling interval",16));speed(p,"usageMs",500,Detection.POLL);
+ p.addView(label("Hybrid fallback polling interval",16));speed(p,"hybridMs",500,Detection.FALLBACK);
+ p.addView(label("Accessibility event timeout (Hybrid / Accessibility)",16));speed(p,"eventMs",100,Detection.TIMEOUT);
+ p.addView(label("Screen-locked check interval (all modes)",16));speed(p,"lockedMs",5000,Detection.LOCKED);
+ p.addView(label("Hybrid wakes immediately on a window event and briefly checks faster. Lower polling intervals use more battery. Accessibility timeout is not guaranteed switching latency. The screen-wake listener checks immediately.",13));
+ new AlertDialog.Builder(this).setTitle("Switching performance").setView(scroll).setPositiveButton("Done",null).show();
+ }
+ private void speed(LinearLayout p,String key,int fallback,int[] values){
+ String[] labels=new String[values.length];int index=0,chosen=Detection.choice(this,key,fallback,values);
+ for(int i=0;i<values.length;i++){labels[i]=values[i]>=1000?(values[i]/1000.0)+" s":values[i]+" ms";if(values[i]==chosen)index=i;}
+ Spinner s=spinner(p,labels);s.setSelection(index);s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> parent,View v,int i,long id){prefs().edit().putInt(key,values[i]).apply();}public void onNothingSelected(AdapterView<?> p){}});
+ }
+ private String details(){return "Detection: "+Detection.label(this)+"\nAccessibility: "+(WindowSignalService.connected?"Connected":Detection.accessibilityEnabled(this)?"Enabled, connecting":"Disabled")+"\nUsage Access: "+(Device.usage(this)?"Granted":"Missing")+"\nChange system settings: "+(Settings.System.canWrite(this)?"Granted":"Missing")+"\nSamsung level: "+Device.read(this)+" (0 normal, 1 maximum, -1 unavailable)\n"+MonitorService.status+"\nLast observed external app: "+MonitorService.lastExternal+(testResult.isEmpty()?"":"\n"+testResult);}
  private void test(int v){if(MonitorService.active)return;boolean ok=Device.write(this,v);testResult="Manual test: requested "+v+", read "+Device.read(this)+(ok?" (OK)":" (FAILED)");update();}
- private void startMonitor(){if(!Device.usage(this)||!Settings.System.canWrite(this)||Device.read(this)<0){Toast.makeText(this,"Grant both permissions in Settings and test the Samsung level",Toast.LENGTH_LONG).show();return;}prefs().edit().putBoolean("monitorRequested",true).apply();try{startForegroundService(new Intent(this,MonitorService.class));}catch(RuntimeException e){prefs().edit().putBoolean("monitorRequested",false).apply();testResult="Start failed: "+e.getClass().getSimpleName();update();}}
+ private void startMonitor(){if(!Detection.ready(this)||!Settings.System.canWrite(this)||Device.read(this)<0){Toast.makeText(this,"Grant the chosen detection permission and change-system-settings permission",Toast.LENGTH_LONG).show();return;}prefs().edit().putBoolean("monitorRequested",true).apply();try{startForegroundService(new Intent(this,MonitorService.class));}catch(RuntimeException e){prefs().edit().putBoolean("monitorRequested",false).apply();testResult="Start failed: "+e.getClass().getSimpleName();update();}}
  private void stopMonitor(){prefs().edit().putBoolean("monitorRequested",false).apply();stopService(new Intent(this,MonitorService.class));}
- private void update(){boolean active=MonitorService.active;int level=Device.read(this);status.setText((active?"Monitoring active":"Monitoring stopped")+" · "+(level==1?"Maximum":level==0?"Normal":"Unavailable")+"\n"+(Device.usage(this)&&Settings.System.canWrite(this)?MonitorService.status:"Grant both permissions in Settings"));start.setEnabled(!active);stop.setEnabled(active||prefs().getBoolean("monitorRequested",false));}
+ private void update(){boolean active=MonitorService.active;int level=Device.read(this);status.setText((active?"Monitoring active":"Monitoring stopped")+" · "+(level==1?"Maximum":level==0?"Normal":"Unavailable")+"\n"+(Detection.ready(this)&&Settings.System.canWrite(this)?MonitorService.status:"Grant the required permissions in Settings"));start.setEnabled(!active);stop.setEnabled(active||prefs().getBoolean("monitorRequested",false));}
  @Override protected void onResume(){super.onResume();ui.removeCallbacks(refresh);ui.post(refresh);}
  @Override protected void onPause(){ui.removeCallbacks(refresh);super.onPause();}
 }

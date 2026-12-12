@@ -11,3 +11,6 @@ The release workflow expects a repository Actions secret named `PRIVACYSWITCH_SI
 The first permanent-key version replaces earlier debug-signed APKs and requires one final uninstall/reinstall. Later versions using this key and package ID can update in place. Increment versionCode for each release. Avoid exposing secrets to untrusted workflows; review changes before running them.
 
 Experimental; verify privacy switching on-device.
+
+## Detection modes and speeds (v0.4.0)
+Usage Access remains default (500 ms). Hybrid uses optional accessibility window events to prompt immediate Usage Access checks, briefly polls at 80 ms, and can raise privacy early on recognized maximum-policy apps. Lowering privacy uses Usage Access confirmation. A configurable fallback catches events not delivered by accessibility. Accessibility-only uses validated activity events without Usage Stats queries, but may miss BankID and other protected apps; it is not recommended for banking. All four interval controls are independent; actual latency and battery impact vary. Accessibility reads only package/class metadata, never screen content. Android may require allowing restricted settings for sideloaded accessibility apps; it is optional.
