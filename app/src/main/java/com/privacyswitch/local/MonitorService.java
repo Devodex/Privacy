@@ -71,7 +71,7 @@ public class MonitorService extends Service {
  if(running)return START_STICKY;
  startForeground(1,notification("Starting monitor"));original=Device.read(this);
  if(original<0||!Device.usage(this)||!Settings.System.canWrite(this)){status="Unsupported setting or permissions missing";stopSelf();return START_NOT_STICKY;}
- thread=new HandlerThread("PrivacySwitch-monitor");thread.start();worker=new Handler(thread.getLooper());lastExternal="No external app observed yet";running=active=true;wakeReceiver=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(running&&worker!=null){worker.removeCallbacks(tick);worker.post(tick);}}};
+ thread=new HandlerThread("PrivacySwitch-monitor");thread.start();worker=new Handler(thread.getLooper());lastExternal="No external app observed yet";running=active=true;wakeReceiver=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(running&&worker!=null){worker.post(()->{worker.removeCallbacks(tick);if(running)worker.post(tick);});}}};
  IntentFilter wake=new IntentFilter();wake.addAction(Intent.ACTION_SCREEN_ON);wake.addAction(Intent.ACTION_SCREEN_OFF);wake.addAction(Intent.ACTION_USER_PRESENT);
  if(Build.VERSION.SDK_INT>=33)registerReceiver(wakeReceiver,wake,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(wakeReceiver,wake);
  worker.post(tick);return START_STICKY;

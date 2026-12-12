@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
  private long history(App a){return prefs().getLong(HISTORY+a.pkg,-1);}
  @Override public void onCreate(Bundle b){
   super.onCreate(b);
+  getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(MonitorService.CHANNEL,"Privacy monitoring",NotificationManager.IMPORTANCE_LOW));
   root=column();root.setPadding(dp(16),dp(12),dp(16),dp(12));
   if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener((v,insets)->{
    android.graphics.Insets s=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
