@@ -119,12 +119,12 @@ public class MainActivity extends Activity {
  ScrollView scroll=new ScrollView(this);LinearLayout p=column();p.setPadding(dp(16),dp(8),dp(16),dp(8));scroll.addView(p);
  p.addView(label("Detection method",18));
  RadioGroup methods=new RadioGroup(this);methods.setOrientation(RadioGroup.VERTICAL);p.addView(methods);
- String[] names={"Usage Access only — no accessibility (current method)","Hybrid — events + Usage Access fallback","Accessibility only — NoPeek-style"};
+ String[] names={"Usage Access only — no accessibility (current method)","Hybrid — events + Usage Access fallback","Accessibility only — event-driven"};
  for(int i=0;i<names.length;i++){RadioButton b=new RadioButton(this);b.setId(700+i);b.setText(names[i]);methods.addView(b);}
  methods.check(700+Detection.mode(this));
  methods.setOnCheckedChangeListener((g,id)->{
   int mode=id-700;if(mode<0||mode>2)return;
-  if(mode==Detection.EVENTS)new AlertDialog.Builder(this).setTitle("Accessibility-only limitations").setMessage("BankID and other protected apps may not report window events. Switching can be missed, leaving the previous privacy level active. Hybrid or Usage Access is recommended for banking.").setPositiveButton("Use anyway",(d,w)->prefs().edit().putInt("detectionMode",mode).apply()).setNegativeButton("Cancel",(d,w)->methods.check(700+Detection.mode(this))).show();
+  if(mode==Detection.EVENTS)new AlertDialog.Builder(this).setTitle("Accessibility-only limitations").setMessage("This mode does not continuously poll foreground apps. If Usage Access is granted, it briefly verifies ambiguous windows and startup/unlock events. If no window event arrives, switching can still be missed. Hybrid is recommended for banking if that happens.").setPositiveButton("Use anyway",(d,w)->prefs().edit().putInt("detectionMode",mode).apply()).setNegativeButton("Cancel",(d,w)->methods.check(700+Detection.mode(this))).show();
   else prefs().edit().putInt("detectionMode",mode).apply();
  });
  p.addView(label("Accessibility is optional. Only window package/class metadata is used. No screen content, text, taps or gestures are read or performed.",13));
@@ -134,7 +134,7 @@ public class MainActivity extends Activity {
  p.addView(label("Hybrid fallback polling interval",16));speed(p,"hybridMs",500,Detection.FALLBACK);
  p.addView(label("Accessibility event timeout (Hybrid / Accessibility)",16));speed(p,"eventMs",100,Detection.TIMEOUT);
  p.addView(label("Screen-locked check interval (all modes)",16));speed(p,"lockedMs",5000,Detection.LOCKED);
- p.addView(label("Hybrid wakes immediately on a window event and briefly checks faster. Lower polling intervals use more battery. Accessibility timeout is not guaranteed switching latency. The screen-wake listener checks immediately.",13));
+ p.addView(label("Hybrid wakes immediately on a window event and briefly checks faster. Accessibility mode optionally verifies ambiguous windows with short Usage Access checks, without continuous polling. Lower polling intervals use more battery. Accessibility timeout is not guaranteed switching latency. The screen-wake listener checks immediately.",13));
  new AlertDialog.Builder(this).setTitle("Switching performance").setView(scroll).setPositiveButton("Done",null).show();
  }
  private void speed(LinearLayout p,String key,int fallback,int[] values){

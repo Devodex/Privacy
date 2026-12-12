@@ -43,6 +43,7 @@ public class MonitorService extends Service {
     if(m.wasLocked){m.wasLocked=false;m.eventForeground=null;}
     if(real){
      m.eventForeground=pkg;m.ambiguousPackage=null;
+     m.foreground=pkg;m.foregroundClass=null;m.cursor=System.currentTimeMillis();
      m.eventChecks=0;
     }else if(!pkg.equals(m.eventForeground)){
      // An unvalidated window is not a foreground-app transition.
@@ -86,12 +87,13 @@ public class MonitorService extends Service {
  private void verifyEventForeground(long now,long elapsed){
   if(eventChecks<=0||elapsed<nextEventCheck)return;
   if(!Device.usage(this)){eventChecks=0;return;}
-  if(cursor==0||cursor>now||now-cursor>60000){foreground=foregroundClass=null;cursor=0;}
+  if(cursor>now){foreground=foregroundClass=null;cursor=0;}
+  else if(cursor>0&&now-cursor>60000)cursor=now-60000;
   queryUsage(now);
   if(foreground!=null){
    // During a transition, wait for the last sample before overriding a real
    // event with a different app; never lower protection on an early stale sample.
-   if(foreground.equals(eventForeground)||foreground.equals(ambiguousPackage)||eventChecks==1){
+   if(foreground.equals(ambiguousPackage)||eventChecks==1){
     eventForeground=foreground;
     ambiguousPackage=null;
    }
