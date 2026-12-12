@@ -1,4 +1,4 @@
-name: Build debug APK
+name: Build PrivacySwitch release
 on: [workflow_dispatch, push]
 permissions:
   contents: read
@@ -11,17 +11,50 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Check Android SDK
-        run: |
-          ls "$ANDROID_HOME/platforms"
-          ls "$ANDROID_HOME/build-tools"
-          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - run: gradle --no-daemon :app:assembleDebug
+      - run: gradle --no-daemon :app:assembleRelease
+      - name: Locate Android signing tools
+        run: |
+          TOOL=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          test -n "$TOOL"
+          echo "ANDROID_SIGN_TOOLS=$(dirname "$TOOL")" >> "$GITHUB_ENV"
+      - name: Prepare aligned unsigned APK
+        run: |
+          mkdir -p output
+          "$ANDROID_SIGN_TOOLS/zipalign" -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk output/PrivacySwitch-unsigned.apk
+      - name: Sign with permanent release key, if configured
+        env:
+          SIGNING_BUNDLE: ${{ secrets.PRIVACYSWITCH_SIGNING_BUNDLE }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_BUNDLE" ]; then
+            echo "::warning::Permanent signing secret is missing. Producing unsigned bootstrap files, not an installable release."
+            cp "$ANDROID_SIGN_TOOLS/lib/apksigner.jar" output/apksigner.jar
+            echo "RELEASE_SIGNED=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          umask 077
+          KS="$RUNNER_TEMP/privacyswitch.p12"
+          trap 'rm -f "$KS"' EXIT
+          export APK_STORE_PASSWORD="$(printf '%s\n' "$SIGNING_BUNDLE" | sed -n '1p' | tr -d '\r')"
+          echo "::add-mask::$APK_STORE_PASSWORD"
+          printf '%s\n' "$SIGNING_BUNDLE" | sed -n '2p' | tr -d '\r' | base64 -d > "$KS"
+          "$ANDROID_SIGN_TOOLS/apksigner" sign --ks "$KS" --ks-type PKCS12 --ks-key-alias privacyswitch --ks-pass env:APK_STORE_PASSWORD --key-pass env:APK_STORE_PASSWORD --out output/PrivacySwitch.apk output/PrivacySwitch-unsigned.apk
+          "$ANDROID_SIGN_TOOLS/apksigner" verify --verbose --print-certs output/PrivacySwitch.apk | tee "$RUNNER_TEMP/cert.txt"
+          grep -qi 'SHA-256 digest: 318bf83fd95b8fdf80f32170fd370b580ca737d424b63b188bded2724020705c' "$RUNNER_TEMP/cert.txt"
+          rm output/PrivacySwitch-unsigned.apk
+          echo "RELEASE_SIGNED=true" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
+        if: env.RELEASE_SIGNED == 'true'
         with:
-          name: PrivacySwitch-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: PrivacySwitch-release
+          path: output/PrivacySwitch.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: env.RELEASE_SIGNED == 'false'
+        with:
+          name: PrivacySwitch-unsigned-bootstrap
+          path: output/
           if-no-files-found: error
