@@ -17,7 +17,9 @@ public class MonitorService extends Service {
  static volatile String lastExternal="No external app observed yet";
  private String foreground,foregroundClass,eventForeground,urgentPackage;
  private long cursor,urgentUntil,burstUntil,lastSignalTime=-1;
- private int previousMode=-1;
+ private int previousMode=-1, eventChecks;
+ private long nextEventCheck;
+ private String ambiguousPackage;
  private String lastMessage="";
  private BroadcastReceiver wakeReceiver;
  private SharedPreferences prefs;
@@ -27,7 +29,8 @@ public class MonitorService extends Service {
  private boolean locked(){PowerManager power=getSystemService(PowerManager.class);KeyguardManager keyguard=getSystemService(KeyguardManager.class);return !power.isInteractive()||keyguard.isKeyguardLocked();}
  private int desired(String pkg){boolean inverse=prefs.getBoolean("inverse",true);return Policy.desired(inverse,prefs.getStringSet(inverse?"normalApps":"maxApps",Collections.emptySet()),pkg);}
  private void kick(){Handler h=worker;if(running&&h!=null)h.post(()->{if(running){h.removeCallbacks(tick);h.post(tick);}});}
- static void signalConnectionChanged(){MonitorService m=instance;if(m!=null)m.kick();}
+ static void signalConnectionChanged(){MonitorService m=instance;if(m!=null){Handler h=m.worker;if(h!=null)h.post(()->{if(!WindowSignalService.connected){m.eventForeground=null;m.ambiguousPackage=null;}m.scheduleEventCheck();m.kick();});}}
+ private void scheduleEventCheck(){eventChecks=3;nextEventCheck=0;}
  static void signalWindow(String pkg,boolean real,long eventTime){
   MonitorService m=instance;if(m==null||!m.running)return;
   Handler h=m.worker;if(h==null)return;
@@ -37,8 +40,16 @@ public class MonitorService extends Service {
    if(mode==Detection.USAGE)return;
    m.lastSignalTime=eventTime;
    if(mode==Detection.EVENTS){
-    if(real)m.eventForeground=pkg;
-    else if(m.prefs.getBoolean("inverse",true)&&!pkg.equals(m.eventForeground))m.eventForeground=null;
+    if(m.wasLocked){m.wasLocked=false;m.eventForeground=null;}
+    if(real){
+     m.eventForeground=pkg;m.ambiguousPackage=null;
+     m.eventChecks=0;
+    }else if(!pkg.equals(m.eventForeground)){
+     // An unvalidated window is not a foreground-app transition.
+     // Resolve it with bounded Usage Access checks, without ongoing polling.
+     m.ambiguousPackage=pkg;
+     m.scheduleEventCheck();
+    }
    }else{
     // Accessibility is a hint, not authority to REDUCE protection.
     // Raise promptly on a real maximum-policy app; confirm normal via Usage Access.
@@ -70,6 +81,28 @@ public class MonitorService extends Service {
   }
   cursor=now;
  }
+ // Query only on startup/unlock or an ambiguous event. Never infer a normal
+ // app from an unvalidated accessibility window alone.
+ private void verifyEventForeground(long now,long elapsed){
+  if(eventChecks<=0||elapsed<nextEventCheck)return;
+  if(!Device.usage(this)){eventChecks=0;return;}
+  if(cursor==0||cursor>now||now-cursor>60000){foreground=foregroundClass=null;cursor=0;}
+  queryUsage(now);
+  if(foreground!=null){
+   // During a transition, wait for the last sample before overriding a real
+   // event with a different app; never lower protection on an early stale sample.
+   if(foreground.equals(eventForeground)||foreground.equals(ambiguousPackage)||eventChecks==1){
+    eventForeground=foreground;
+    ambiguousPackage=null;
+   }
+  }else if(eventChecks==1){
+   // No activity evidence is not evidence that a dialog changed the app.
+   // Preserve the last confirmed app only when no different package is pending.
+   if(ambiguousPackage!=null)eventForeground=null;
+  }
+  eventChecks--;
+  nextEventCheck=elapsed+(eventChecks==2?120:350);
+ }
  private final Runnable tick=new Runnable(){
  public void run(){
   if(!running)return;
@@ -79,20 +112,23 @@ public class MonitorService extends Service {
    boolean eventsConnected=WindowSignalService.connected&&Detection.accessibilityEnabled(MonitorService.this);
    if(!Settings.System.canWrite(MonitorService.this)){status="Change system settings permission lost";stopSelf();return;}
    if(mode!=Detection.EVENTS&&!Device.usage(MonitorService.this)){Device.write(MonitorService.this,1);status="Usage Access lost — maximum requested";stopSelf();return;}
-   if(mode!=previousMode){foreground=foregroundClass=null;cursor=0;urgentPackage=null;urgentUntil=burstUntil=0;if(mode!=Detection.EVENTS)eventForeground=null;previousMode=mode;}
+   if(mode!=previousMode){foreground=foregroundClass=null;cursor=0;urgentPackage=null;urgentUntil=burstUntil=0;ambiguousPackage=null;eventChecks=0;if(mode!=Detection.EVENTS)eventForeground=null;else scheduleEventCheck();previousMode=mode;}
    long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime();
    boolean locked=locked();
    String current=null,source;
    int level;
    if(locked){
-    foreground=foregroundClass=eventForeground=null;urgentPackage=null;urgentUntil=burstUntil=0;cursor=now;wasLocked=true;delay=Detection.locked(MonitorService.this);
+    foreground=foregroundClass=eventForeground=null;ambiguousPackage=null;eventChecks=0;urgentPackage=null;urgentUntil=burstUntil=0;cursor=now;wasLocked=true;delay=Detection.locked(MonitorService.this);
     level=desired(null);source="Screen locked";
    }else if(mode==Detection.EVENTS){
-    if(wasLocked){eventForeground=null;wasLocked=false;}
+    if(wasLocked){wasLocked=false;cursor=0;scheduleEventCheck();}
+    if(eventsConnected)verifyEventForeground(now,elapsed);
+    else{eventForeground=null;ambiguousPackage=null;eventChecks=0;}
     current=eventsConnected?eventForeground:null;
-    // On missing/unknown event, prefer maximum instead of an unconfirmed downgrade.
-    level=current==null?1:desired(current);
-    delay=5000;source=eventsConnected?"Accessibility event":"Accessibility disconnected — maximum requested";
+    // Be conservative while a different, unconfirmed window is being checked.
+    level=current==null||ambiguousPackage!=null?1:desired(current);
+    delay=eventChecks>0?Math.max(20,nextEventCheck-elapsed):5000;
+    source=eventsConnected?(eventChecks>0?"Accessibility — checking window":"Accessibility event"):"Accessibility disconnected — maximum requested";
    }else{
     if(wasLocked){foreground=foregroundClass=null;cursor=now-2000;wasLocked=false;}
     queryUsage(now);current=foreground;
